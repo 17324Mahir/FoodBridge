@@ -1,142 +1,98 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# FoodBridge backend
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+The NestJS API handles account registration, donor organizations, food categories, donations, NGO reservations, volunteer assignments, delivery records, and NGO reporting. See the [API reference](../docs/api.md) and [workflow guide](../docs/workflow.md).
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+## Local setup
 
-## Description
+Use Node.js 24.15+ (24.x) or 26.x, pnpm 12, and a running PostgreSQL server. The commands below run from `food-bridge/`.
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
+1. Install the dependencies from the lockfile.
 
-## Project setup
+   ```bash
+   cd food-bridge
+   pnpm install --frozen-lockfile
+   ```
 
-Create a local PostgreSQL database and configure `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`, `JWT_SECRET`, and `JWT_EXPIRY` in your local environment. Generate a signing key with `openssl rand -hex 32`. For a local development database, `DB_SYNC=true` lets TypeORM create or update the schema when the app starts.
+2. Create a PostgreSQL database named `foodbridge_dev` and give your local PostgreSQL user permission to create the schema there.
+3. Create `.env` in `food-bridge/` and fill in your database credentials. Generate a unique `JWT_SECRET` with `openssl rand -hex 32`.
 
-```bash
-$ pnpm install
-```
+   ```dotenv
+   DB_HOST=127.0.0.1
+   DB_PORT=5432
+   DB_USER=foodbridge
+   DB_PASSWORD=replace-with-local-database-password
+   DB_NAME=foodbridge_dev
+   DB_SYNC=false
+   JWT_SECRET=replace-with-generated-secret
+   JWT_EXPIRY=2h
+   PORT=3000
+   ```
 
-## Compile and run the project
+4. Build, apply the migrations, and start the server.
 
-```bash
-# development
-$ pnpm run start
+   ```bash
+   pnpm build
+   pnpm db:migrate
+   pnpm start:dev
+   curl -fsS http://localhost:3000/
+   ```
 
-# watch mode
-$ pnpm run start:dev
+   The root endpoint returns `Hello World!`. Open [Swagger UI](http://localhost:3000/apis) for interactive requests or [OpenAPI JSON](http://localhost:3000/apis-json) for the schema.
 
-# production mode
-$ pnpm run start:prod
-```
+| Variable | Purpose |
+| --- | --- |
+| `DB_HOST`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` | PostgreSQL connection settings |
+| `DB_PORT` | PostgreSQL port, defaults to `5432` |
+| `DB_SYNC` | Enables automatic TypeORM schema changes when exactly `true`. Use it only on disposable or local development databases. |
+| `JWT_SECRET` | Required bearer token signing secret of at least 32 bytes |
+| `JWT_EXPIRY` | Required token lifetime with units, for example `2h` or `30m` |
+| `PORT` | API port, defaults to `3000` |
 
-## Donor organization workflow
+## Try the API with demo data
 
-1. Register a donor at `POST /auth/register/donor` and save the returned `user.id`. Log in at `POST /auth/login` to get a bearer token.
-2. As an admin, send `POST /organizations/donors/{userId}/approve` with `{}` to create the donor's organization. To add another donor to the same organization, approve that donor with the existing `organizationId`. Approval also links the donor's earlier donations to that organization.
-3. As an admin, create a category at `POST /food-categories`. As an approved donor, use its ID to create a draft at `POST /donations`. Approved donors in the same organization can list, edit, publish, and withdraw its donations.
+The local Swagger demo seeds accounts for each role plus sample data for individual operations. Write examples can consume their sample records. Restart the server and reload Swagger to get fresh examples.
 
-Interactive API documentation is available at `/apis`.
-
-## Run tests
+Create a dedicated local PostgreSQL database named `foodbridge_swagger_demo` under the development database user. Load the local connection settings before starting so the demo can check them at boot.
 
 ```bash
-# unit tests
-$ pnpm run test
-
-# e2e tests
-$ pnpm run test:e2e
-
-# test coverage
-$ pnpm run test:cov
+node --env-file=.env --run start:demo
 ```
 
-## Deployment
+Open [the demo at 127.0.0.1](http://127.0.0.1:3000/apis). The command selects the demo database, enables schema synchronization, binds to loopback, and signs demo tokens with a key generated at startup.
 
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
-
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
+## Build and verify
 
 ```bash
-$ pnpm install -g @nestjs/mau
-$ mau deploy
+pnpm build
+pnpm lint
+pnpm test
 ```
 
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
-
-## Observability
-
-In production applications, observability is essential for understanding how your system behaves, detecting issues early, and maintaining reliable performance.
-
-[NestJS Observe](https://observe.nestjs.com) automatically instruments your NestJS application, giving you deep visibility into your system with minimal setup:
-
-- **Distributed tracing:** Follow requests across services and understand how they flow through your system.
-- **Waterfall analysis:** Visualize request execution and identify slow operations, bottlenecks, and unexpected delays.
-- **Performance analysis:** Analyze application performance in real time and quickly pinpoint areas that need optimization.
-- **Metrics:** Track key application and infrastructure metrics to understand system health and performance trends.
-- **Logging:** Centralize and correlate logs with traces and other telemetry to make debugging easier.
-- **Error tracking:** Detect errors quickly and investigate their root causes with the surrounding context.
-- **SLA monitoring:** Track service-level objectives and identify when your application is approaching or exceeding defined thresholds.
-- **Alarms and alerts:** Set up alerts for critical errors, performance degradation, SLA violations, and other anomalies so your team can react quickly.
-
-To add it to this project, run this and approve the code it prints at [observe.nestjs.com/link](https://observe.nestjs.com/link) - signing up for free if you have no account:
+Create a dedicated PostgreSQL test database. When it uses the same local connection credentials as `.env`, run the migrations and tests with the database name set explicitly.
 
 ```bash
-$ npx @nestjs/observe link
+DB_NAME=foodbridge_test pnpm db:migrate
+DB_NAME=foodbridge_test DB_SYNC=false pnpm test:e2e
 ```
 
-It installs `@nestjs/observe`, wires it into `AppModule` and `main.ts`, and writes the app key and secret into `.env`, which every `nest start` script (`start`, `start:dev`, `start:debug`) then loads. In production, set `OBSERVE_APP_KEY` and `OBSERVE_APP_SECRET` in the environment instead.
+The tests exercise account revocation, role access, concurrent reservation attempts, pickup windows, delivery confirmation and admin review, expiration, and confirmed delivery totals. Use the database environment variables above to select a different test server.
 
-Or do it by hand:
+## Production startup and upgrades
 
-```bash
-$ pnpm install @nestjs/observe
-```
+Set `DB_SYNC=false` and configure the connection and JWT values in the service environment. Run `pnpm build` and `pnpm db:migrate` before starting with `pnpm start:prod`. Use `pnpm db:migrations` to inspect migration status. The migration role needs DDL permission and access to PostgreSQL's `uuid-ossp` extension.
 
-Then follow the [setup guide](https://docs.nestjs.com/observability/sdk) - it takes a single import and an app key.
+If your database was created with `DB_SYNC=true` on the previous `partial-backend` release with donor organizations, run `pnpm db:baseline` once before `pnpm db:migrate`. The baseline command verifies the expected prior schema and records the initial migration. The upgrade preserves existing workflow records and corrects donations whose reservations already recorded pickup.
 
-The free plan needs no payment details and covers 300,000 events a month. You can also browse the [live demo](https://www.observe-demo.nestjs.com/dashboard) first - the whole dashboard over a busy service's data, with nothing to install.
+To provision the first admin outside the Swagger demo, supply `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PHONE`, and `ADMIN_PASSWORD` through the environment and run `pnpm admin:create` after applying migrations. The command hashes the password and requires an unused email and phone. The admin can then use the normal sign-in route.
 
-## Resources
+## Source layout
 
-Check out a few resources that may come in handy when working with NestJS:
-
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Auto-instrument your application with [NestJS Observe](https://observe.nestjs.com). Distributed tracing, metrics, and logging made easy. Error tracking and performance monitoring for your NestJS applications.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
-
-## Support
-
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
-
-## Stay in touch
-
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
-
-## License
-
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+| Path | Responsibility |
+| --- | --- |
+| `src/auth`, `src/users`, `src/*-profile` | Sign-in, accounts, role profiles, and volunteer availability |
+| `src/admin`, `src/organizations`, `src/food-categories` | Account administration, donor approval, and category management |
+| `src/donations`, `src/reservations` | Donation catalogue and NGO reservations |
+| `src/ngo-volunteers`, `src/assignments` | NGO memberships and collection assignments |
+| `src/delivery-records`, `src/ngo-reports` | Delivery confirmation, dispute review, and impact totals |
+| `src/database` | PostgreSQL connection options and schema migrations |
+| `src/swagger`, `test` | Local Swagger demo and end-to-end tests |

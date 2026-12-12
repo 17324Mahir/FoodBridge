@@ -10,6 +10,7 @@ import { Reservation } from '../../reservations/entities/reservation.entity.js';
 import { CollectionAssignment } from '../../assignments/entities/collection-assignment.entity.js';
 import { VolunteerProfile } from '../../volunteer-profile/entities/volunteer-profile.entity.js';
 import { NgoProfile } from '../../ngo-profile/entities/ngo-profile.entity.js';
+import { User } from '../../users/entities/user.entity.js';
 import { DeliveryStatus } from '../../common/delivery-status.enum.js';
 
 @Entity('delivery_records')
@@ -71,4 +72,17 @@ export class DeliveryRecord {
 
   @Column({ name: 'dispute_reason', type: 'text', nullable: true })
   disputeReason: string | null;
+
+  @Column('uuid', { name: 'reviewed_by', nullable: true })
+  reviewedById: string | null;
+
+  @ManyToOne(() => User, { nullable: true, onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'reviewed_by' })
+  reviewedBy: User | null;
+
+  @Column({ name: 'reviewed_at', type: 'timestamptz', nullable: true })
+  reviewedAt: Date | null;
+
+  @Column({ name: 'review_reason', type: 'text', nullable: true })
+  reviewReason: string | null;
 }

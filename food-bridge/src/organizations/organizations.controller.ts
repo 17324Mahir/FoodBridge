@@ -10,9 +10,9 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { UserRole } from '../common/user-role.enum.js';
-import { JwtAuthGuard } from '../donor-catalogue-auth/jwt-auth.guard.js';
-import { Roles } from '../donor-catalogue-auth/roles.decorator.js';
-import { RolesGuard } from '../donor-catalogue-auth/roles.guard.js';
+import { JwtAuthGuard } from '../auth/guards/jwt.guards.js';
+import { Roles } from '../common/roles.decorator.js';
+import { RolesGuard } from '../common/roles.guard.js';
 import { ApproveDonorDto } from './dtos/approve-donor.dto.js';
 import { OrganizationsService } from './organizations.service.js';
 

@@ -23,12 +23,16 @@ export class AdminService {
     return this.dataSource.transaction(async (manager) => {
       const user = await manager.findOne(User, {
         where: { userId, role: UserRole.NGO },
+        lock: { mode: 'pessimistic_read' },
       });
       if (!user) {
         throw new NotFoundException('NGO user not found.');
       }
 
-      const profile = await manager.findOne(NgoProfile, { where: { userId } });
+      const profile = await manager.findOne(NgoProfile, {
+        where: { userId },
+        lock: { mode: 'pessimistic_write' },
+      });
       if (!profile) {
         throw new NotFoundException('NGO profile not found.');
       }

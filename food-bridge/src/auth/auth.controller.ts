@@ -14,6 +14,7 @@ import type { AuthenticatedUser } from './decorators/current-user.decorator.js';
 import {
     ApiBadRequestResponse,
     ApiBearerAuth,
+    ApiConflictResponse,
     ApiCreatedResponse,
     ApiForbiddenResponse,
     ApiOkResponse,
@@ -27,12 +28,11 @@ import {
 export class AuthController {
     constructor(private readonly authService:AuthService){}
 
-    // Admin bootstrap registration is disabled after creating the first admin.
-
     @Post('register/donor')
     @ApiOperation({ tags: ['Donors'], summary: 'Register a donor account and profile.' })
     @ApiCreatedResponse({ description: 'Donor account and profile created.' })
     @ApiBadRequestResponse({ description: 'The request body is invalid.' })
+    @ApiConflictResponse({ description: 'The email or phone number is already in use.' })
     registerDonor(@Body() dto:DonorDto){
         return this.authService.registerDonor(dto);
     }
@@ -41,6 +41,7 @@ export class AuthController {
     @ApiOperation({ tags: ['NGOs'], summary: 'Register an NGO account and profile.' })
     @ApiCreatedResponse({ description: 'NGO account and profile created.' })
     @ApiBadRequestResponse({ description: 'The request body is invalid.' })
+    @ApiConflictResponse({ description: 'The email, phone number, or NGO registration number is already in use.' })
     registerNgo(@Body() dto:NgoDto){
         return this.authService.registerNgo(dto);
     }
@@ -49,19 +50,19 @@ export class AuthController {
     @ApiOperation({ tags: ['Volunteers'], summary: 'Register a volunteer account and profile.' })
     @ApiCreatedResponse({ description: 'Volunteer account and profile created.' })
     @ApiBadRequestResponse({ description: 'The request body is invalid.' })
+    @ApiConflictResponse({ description: 'The email or phone number is already in use.' })
     registerVolunteer(@Body() dto:VolunteerDto){
         return this.authService.registerVolunteer(dto);
     }
 
     @Post("login")
     @ApiOperation({ summary: 'Log in with an email address or phone number.' })
-    @ApiCreatedResponse({ description: 'JWT access token returned.' })
+    @ApiCreatedResponse({ description: 'JWT access token returned.', schema: { type: 'string' } })
     @ApiUnauthorizedResponse({ description: 'Credentials are incorrect.' })
     login(@Body() dto:LoginDto){
         return this.authService.login(dto);
     }
 
-    /*Auth guard testing*/
     @Get('about-me')
     @UseGuards(JwtAuthGuard)
     @ApiBearerAuth('access-token')
@@ -90,6 +91,7 @@ export class AuthController {
     @ApiBadRequestResponse({ description: 'The request body is invalid.' })
     @ApiUnauthorizedResponse({ description: 'A valid JWT is required.' })
     @ApiForbiddenResponse({ description: 'Only donors can use this endpoint.' })
+    @ApiConflictResponse({ description: 'The email or phone number is already in use.' })
     updateDonor(@CurrentUser() user: AuthenticatedUser,@Body() dto:UpdateDonorDto){
         if(user.userRole === UserRole.DONOR){
         return this.authService.updateDonor(user.userId,dto);
@@ -105,6 +107,7 @@ export class AuthController {
     @ApiBadRequestResponse({ description: 'The request body is invalid.' })
     @ApiUnauthorizedResponse({ description: 'A valid JWT is required.' })
     @ApiForbiddenResponse({ description: 'Only NGOs can use this endpoint.' })
+    @ApiConflictResponse({ description: 'The email, phone number, or NGO registration number is already in use.' })
     updateNgo(@CurrentUser() user: AuthenticatedUser,@Body() dto:UpdateNgoDto){
         if(user.userRole === UserRole.NGO){
         return this.authService.updateNgo(user.userId,dto);
@@ -120,6 +123,7 @@ export class AuthController {
     @ApiBadRequestResponse({ description: 'The request body is invalid.' })
     @ApiUnauthorizedResponse({ description: 'A valid JWT is required.' })
     @ApiForbiddenResponse({ description: 'Only volunteers can use this endpoint.' })
+    @ApiConflictResponse({ description: 'The email or phone number is already in use.' })
     updateVolunteer(@CurrentUser() user: AuthenticatedUser,@Body() dto:UpdateVolunteerDto){
         if(user.userRole === UserRole.VOLUNTEER){
         return this.authService.updateVolunteer(user.userId,dto);

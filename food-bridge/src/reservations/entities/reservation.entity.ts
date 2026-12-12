@@ -44,6 +44,9 @@ export class Reservation {
   @Column({ name: 'reserved_at', type: 'timestamptz' })
   reservedAt: Date;
 
+  @Column({ name: 'picked_up_at', type: 'timestamptz', nullable: true })
+  pickedUpAt: Date | null;
+
   @Column({ name: 'cancelled_at', type: 'timestamptz', nullable: true })
   cancelledAt: Date | null;
 

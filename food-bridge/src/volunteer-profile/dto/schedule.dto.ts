@@ -1,11 +1,25 @@
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsInt, Matches, Max, Min, ValidateNested } from 'class-validator';
+import {
+  ArrayMaxSize,
+  IsArray,
+  IsInt,
+  IsObject,
+  Matches,
+  Max,
+  Min,
+  ValidateNested,
+} from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 
 const TIME_REGEX = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 export class ScheduleSlotDto {
-  @ApiProperty({ example: 1, minimum: 0, maximum: 6, description: 'Day of week, where 0 is Sunday and 6 is Saturday.' })
+  @ApiProperty({
+    example: 1,
+    minimum: 0,
+    maximum: 6,
+    description: 'Day of week, where 0 is Sunday and 6 is Saturday.',
+  })
   @IsInt()
   @Min(0)
   @Max(6)
@@ -21,9 +35,14 @@ export class ScheduleSlotDto {
 }
 
 export class ReplaceScheduleDto {
-  @ApiProperty({ type: [ScheduleSlotDto], maxItems: 28, example: [{ dayOfWeek: 1, startTime: '09:00', endTime: '17:00' }] })
+  @ApiProperty({
+    type: [ScheduleSlotDto],
+    maxItems: 28,
+    example: [{ dayOfWeek: 1, startTime: '09:00', endTime: '17:00' }],
+  })
   @IsArray()
   @ArrayMaxSize(28)
+  @IsObject({ each: true })
   @ValidateNested({ each: true })
   @Type(() => ScheduleSlotDto)
   slots: ScheduleSlotDto[];

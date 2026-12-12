@@ -8,6 +8,7 @@ import {
   Matches,
   MaxLength,
   MinLength,
+  NotContains,
 } from 'class-validator';
 import { DonationUnit } from '../donation-unit.enum.js';
 import { ApiProperty } from '@nestjs/swagger';
@@ -26,6 +27,7 @@ export class CreateDonationDto {
   @IsString()
   @MinLength(3)
   @MaxLength(150)
+  @NotContains('\0', { message: 'title must not contain a NUL character.' })
   title: string;
 
   @ApiProperty({
@@ -47,6 +49,9 @@ export class CreateDonationDto {
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
   @IsNotEmpty()
+  @NotContains('\0', {
+    message: 'pickupAddress must not contain a NUL character.',
+  })
   pickupAddress: string;
 
   @ApiProperty({ example: 'Dhanmondi', maxLength: 100 })
@@ -54,6 +59,7 @@ export class CreateDonationDto {
   @IsString()
   @IsNotEmpty()
   @MaxLength(100)
+  @NotContains('\0', { message: 'area must not contain a NUL character.' })
   area: string;
 
   @ApiProperty({

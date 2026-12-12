@@ -1,15 +1,22 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, FindOptionsWhere, In, Repository } from 'typeorm';
+import { DataSource, FindOptionsWhere, In, IsNull, Repository } from 'typeorm';
 import { Reservation } from './entities/reservation.entity.js';
 import { Donation } from '../donations/entities/donation.entity.js';
 import { CollectionAssignment } from '../assignments/entities/collection-assignment.entity.js';
 import { DonationStatus } from '../donations/donation-status.enum.js';
+import { FoodCategory } from '../food-categories/entities/food-category.entity.js';
+import {
+  OrganizationKind,
+  OrganizationStatus,
+} from '../organizations/entities/organization.entity.js';
+import { User } from '../users/entities/user.entity.js';
 import { ReservationStatus } from '../common/reservation-status.enum.js';
 import { AssignmentStatus } from '../common/assignment-status.enum.js';
 import { UserRole } from '../common/user-role.enum.js';
@@ -33,14 +40,16 @@ export class ReservationsService {
   ) {}
 
   async create(ngoId: string, dto: CreateReservationDto) {
-    await this.ngoVolunteersService.checkNgoIsVerified(ngoId);
-
     const queryRunner = this.dataSource.createQueryRunner();
     let reservationId = '';
 
     try {
       await queryRunner.connect();
       await queryRunner.startTransaction();
+      await this.ngoVolunteersService.checkNgoIsVerified(
+        ngoId,
+        queryRunner.manager,
+      );
 
       const donation = await queryRunner.manager.findOne(Donation, {
         where: { id: dto.donationId },
@@ -51,6 +60,15 @@ export class ReservationsService {
       }
       if (donation.status !== DonationStatus.AVAILABLE) {
         throw new ConflictException('This donation is no longer available');
+      }
+
+      const category = await queryRunner.manager.findOne(FoodCategory, {
+        where: { id: donation.categoryId },
+        select: { id: true, isActive: true },
+        lock: { mode: 'pessimistic_read' },
+      });
+      if (!category?.isActive) {
+        throw new ConflictException('The food category is inactive');
       }
 
       const now = await getDatabaseTime(queryRunner);
@@ -89,16 +107,35 @@ export class ReservationsService {
   }
 
   async findAll(user: AuthUser, query: QueryReservationsDto) {
-    const where: FindOptionsWhere<Reservation> = {};
-
-    if (user.userRole === UserRole.NGO) {
-      where.ngoId = user.userId;
+    const skip = (query.page - 1) * query.limit;
+    if (!Number.isSafeInteger(skip)) {
+      throw new BadRequestException('Page is too large.');
     }
-    if (user.userRole === UserRole.DONOR) {
-      where.donation = { donorUserId: user.userId };
+
+    const scope: FindOptionsWhere<Reservation> = {};
+    if (user.userRole === UserRole.NGO) {
+      scope.ngoId = user.userId;
     }
     if (query.status) {
-      where.status = query.status;
+      scope.status = query.status;
+    }
+
+    let where: FindOptionsWhere<Reservation> | FindOptionsWhere<Reservation>[] =
+      scope;
+    if (user.userRole === UserRole.DONOR) {
+      const organizationId = await this.getApprovedOrganizationId(user.userId);
+      where = [
+        {
+          ...scope,
+          donation: {
+            donorOrganizationId: IsNull(),
+            donorUserId: user.userId,
+          },
+        },
+      ];
+      if (organizationId) {
+        where.push({ ...scope, donation: { donorOrganizationId: organizationId } });
+      }
     }
 
     const [reservations, total] = await this.reservationRepository.findAndCount(
@@ -106,7 +143,7 @@ export class ReservationsService {
         where: where,
         relations: { donation: true, ngo: { user: true } },
         order: { reservedAt: 'DESC', id: 'ASC' },
-        skip: (query.page - 1) * query.limit,
+        skip,
         take: query.limit,
       },
     );
@@ -128,7 +165,7 @@ export class ReservationsService {
 
   async findOne(user: AuthUser, id: string) {
     const reservation = await this.getReservation(id);
-    this.checkUserCanAccess(user, reservation);
+    await this.checkUserCanAccess(user, reservation);
     return this.toResponse(reservation);
   }
 
@@ -218,16 +255,35 @@ export class ReservationsService {
     return reservation;
   }
 
-  private checkUserCanAccess(user: AuthUser, reservation: Reservation) {
+  private async checkUserCanAccess(user: AuthUser, reservation: Reservation) {
     if (user.userRole === UserRole.NGO && reservation.ngoId !== user.userId) {
       throw new ForbiddenException('This reservation is not from your NGO');
     }
-    if (
-      user.userRole === UserRole.DONOR &&
-      reservation.donation.donorUserId !== user.userId
-    ) {
-      throw new ForbiddenException('This reservation is not for your donation');
+    if (user.userRole === UserRole.DONOR) {
+      const donation = reservation.donation;
+      const canAccess = donation.donorOrganizationId
+        ? donation.donorOrganizationId ===
+          (await this.getApprovedOrganizationId(user.userId))
+        : donation.donorUserId === user.userId;
+      if (!canAccess) {
+        throw new ForbiddenException('This reservation is not for your donation');
+      }
     }
+  }
+
+  private async getApprovedOrganizationId(userId: string) {
+    const donor = await this.dataSource.manager.findOne(User, {
+      where: {
+        userId,
+        role: UserRole.DONOR,
+        organization: {
+          kind: OrganizationKind.DONOR,
+          status: OrganizationStatus.APPROVED,
+        },
+      },
+      select: { userId: true, organizationId: true },
+    });
+    return donor?.organizationId;
   }
 
   private toResponse(reservation: Reservation) {
@@ -243,6 +299,7 @@ export class ReservationsService {
       ngoId: reservation.ngoId,
       ngoName: reservation.ngo?.user?.name,
       reservedAt: reservation.reservedAt,
+      pickedUpAt: reservation.pickedUpAt,
       cancelledAt: reservation.cancelledAt,
       cancellationReason: reservation.cancellationReason,
       deliveredAt: reservation.deliveredAt,

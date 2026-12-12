@@ -206,17 +206,9 @@ export class AuthService {
   }
 
   async login(dto:LoginDto){
-     
     const user = await this.userService.findUser(dto);
-
-    
-    if (!user) {
-      throw new UnauthorizedException('No user found!');}
-
-    const passMatches = await bcrypt.compare(dto.password, user.password);
-
-    if (!passMatches) {
-      throw new UnauthorizedException('Wrong Info!');
+    if (!user || !(await bcrypt.compare(dto.password, user.password))) {
+      throw new UnauthorizedException('Invalid credentials.');
     }
 
     const payload = {

@@ -1,4 +1,4 @@
-import { IsEmail, IsNotEmpty, IsString, MinLength } from "class-validator";
+import { IsByteLength, IsEmail, IsNotEmpty, IsString, MinLength } from "class-validator";
 import { ApiProperty } from "@nestjs/swagger";
 
 // Donor role comes from the registration endpoint, so don't require it
@@ -19,10 +19,11 @@ export class DonorDto {
     @IsNotEmpty()
     email: string;
 
-    @ApiProperty({ example: 'ExamplePass123', minLength: 8, description: 'Account password.' })
+    @ApiProperty({ example: 'ExamplePass123', minLength: 8, description: 'Account password with a maximum of 72 UTF-8 bytes.' })
     @IsString()
     @IsNotEmpty()
     @MinLength(8)
+    @IsByteLength(0, 72)
     password: string;
 
     @IsString()

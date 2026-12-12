@@ -1,16 +1,16 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, EntityManager, QueryFailedError, Repository } from 'typeorm';
+import { DataSource, EntityManager, Repository } from 'typeorm';
 import { VolunteerProfile } from './entities/volunteer-profile.entity.js';
 import { VolunteerAvailability } from './entities/volunteer-availability.entity.js';
 import { UsersService } from '../users/users.service.js';
 import { AvailabilityStatus } from '../common/availability-status.enum.js';
+import { UserRole } from '../common/user-role.enum.js';
+import { User } from '../users/entities/user.entity.js';
 import { UpdateVolunteerDto } from './dto/update-volunteer.dto.js';
 import { ReplaceScheduleDto } from './dto/schedule.dto.js';
 import { QueryAvailableDto, QueryVolunteersDto } from './dto/query-volunteers.dto.js';
 import type { UpdateVolunteerDto as AuthUpdateVolunteerDto } from '../auth/dto/update-volunteer.dto.js';
-
-const TIME_REGEX = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 @Injectable()
 export class VolunteerProfileService {
@@ -33,7 +33,10 @@ export class VolunteerProfileService {
 
     async updateProfile(manager:EntityManager,userId:string,dto:AuthUpdateVolunteerDto):Promise<VolunteerProfile>{
         const repository = manager.getRepository(VolunteerProfile);
-        const profile = await repository.findOne({where:{userId}});
+        const profile = await repository.findOne({
+            where: { userId },
+            lock: { mode: 'pessimistic_write' },
+        });
         if (!profile) throw new NotFoundException('Volunteer profile not found');
         if (dto.address !== undefined) profile.address = dto.address;
         if (dto.availability !== undefined) profile.availability = dto.availability;
@@ -58,7 +61,7 @@ export class VolunteerProfileService {
 
     private async getEntity(userId: string): Promise<VolunteerProfile> {
         const profile = await this.profileRepo.findOne({
-            where: { userId },
+            where: { userId, user: { role: UserRole.VOLUNTEER } },
             relations: { user: true },
         });
         if (!profile) throw new NotFoundException('Volunteer not found');
@@ -76,21 +79,29 @@ export class VolunteerProfileService {
     }
 
     async findAll(query: QueryVolunteersDto) {
+        const { availability, page, limit } = query;
+        const skip = (page - 1) * limit;
+        if (!Number.isSafeInteger(skip)) {
+            throw new BadRequestException('Page is too large.');
+        }
         const [items, total] = await this.profileRepo.findAndCount({
-            where: query.availability ? { availability: query.availability } : {},
+            where: {
+                ...(availability ? { availability } : {}),
+                user: { role: UserRole.VOLUNTEER },
+            },
             relations: { user: true },
-            order: { createdAt: 'DESC' },
-            skip: (query.page - 1) * query.limit,
-            take: query.limit,
+            order: { createdAt: 'DESC', userId: 'ASC' },
+            skip,
+            take: limit,
         });
 
         return {
             data: items.map((p) => this.toResponse(p)),
             meta: {
                 total,
-                page: query.page,
-                limit: query.limit,
-                totalPages: Math.ceil(total / query.limit),
+                page,
+                limit,
+                totalPages: Math.ceil(total / limit),
             },
         };
     }
@@ -98,22 +109,15 @@ export class VolunteerProfileService {
     async update(userId: string, dto: UpdateVolunteerDto) {
         await this.getEntity(userId); // 404 if missing
 
-        try {
-            await this.dataSource.transaction(async (manager) => {
-                await this.usersService.updateUser(manager, userId, {
-                    name: dto.name,
-                    phone: dto.phone,
-                });
-                if (dto.address !== undefined) {
-                    await manager.getRepository(VolunteerProfile).update({ userId }, { address: dto.address });
-                }
+        await this.dataSource.transaction(async (manager) => {
+            await this.usersService.updateUser(manager, userId, {
+                name: dto.name,
+                phone: dto.phone,
             });
-        } catch (err) {
-            if (err instanceof QueryFailedError && (err.driverError as { code?: string })?.code === '23505') {
-                throw new ConflictException('Phone number is already in use');
+            if (dto.address !== undefined) {
+                await manager.getRepository(VolunteerProfile).update({ userId }, { address: dto.address });
             }
-            throw err;
-        }
+        });
 
         return this.findMe(userId);
     }
@@ -123,8 +127,8 @@ export class VolunteerProfileService {
         await this.getEntity(userId);
 
         await this.dataSource.transaction(async (manager) => {
-            await manager.getRepository(VolunteerProfile).softDelete({ userId });
             await this.usersService.softDeleteUser(userId, manager);
+            await manager.getRepository(VolunteerProfile).softDelete({ userId });
         });
 
         return { message: 'Volunteer deleted' };
@@ -142,7 +146,11 @@ export class VolunteerProfileService {
 
     async getSchedule(userId: string) {
         await this.getEntity(userId);
-        return this.scheduleRepo.find({
+        return this.findSchedule(this.scheduleRepo, userId);
+    }
+
+    private findSchedule(repository: Repository<VolunteerAvailability>, userId: string) {
+        return repository.find({
             where: { volunteerId: userId },
             order: { dayOfWeek: 'ASC', startTime: 'ASC' },
             select: { id: true, dayOfWeek: true, startTime: true, endTime: true },
@@ -150,10 +158,21 @@ export class VolunteerProfileService {
     }
 
     async replaceSchedule(userId: string, dto: ReplaceScheduleDto) {
-        await this.getEntity(userId);
         this.validateSlots(dto.slots);
 
-        await this.dataSource.transaction(async (manager) => {
+        return this.dataSource.transaction(async (manager) => {
+            const user = await manager.findOne(User, {
+                where: { userId, role: UserRole.VOLUNTEER },
+                lock: { mode: 'pessimistic_read' },
+            });
+            if (!user) throw new NotFoundException('Volunteer not found');
+
+            const profile = await manager.findOne(VolunteerProfile, {
+                where: { userId },
+                lock: { mode: 'pessimistic_write' },
+            });
+            if (!profile) throw new NotFoundException('Volunteer not found');
+
             const repo = manager.getRepository(VolunteerAvailability);
             await repo.delete({ volunteerId: userId });
             if (dto.slots.length > 0) {
@@ -168,9 +187,8 @@ export class VolunteerProfileService {
                     ),
                 );
             }
+            return this.findSchedule(repo, userId);
         });
-
-        return this.getSchedule(userId);
     }
 
     private validateSlots(slots: ReplaceScheduleDto['slots']) {
@@ -196,10 +214,6 @@ export class VolunteerProfileService {
 
     /** Volunteers marked AVAILABLE whose schedule covers the given day (and time, if given). */
     async findAvailable(query: QueryAvailableDto) {
-        if (query.time !== undefined && !TIME_REGEX.test(query.time)) {
-            throw new BadRequestException('time must be HH:mm (24h)');
-        }
-
         const qb = this.profileRepo
             .createQueryBuilder('p')
             .innerJoinAndSelect('p.user', 'u')

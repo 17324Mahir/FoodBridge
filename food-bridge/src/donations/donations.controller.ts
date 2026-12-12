@@ -31,10 +31,11 @@ import {
 import { ResponseEnvelopeInterceptor } from '../common/interceptors/response-envelope.interceptor.js';
 import { UserRole } from '../common/user-role.enum.js';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator.js';
-import { JwtAuthGuard } from '../donor-catalogue-auth/jwt-auth.guard.js';
+import { JwtAuthGuard } from '../auth/guards/jwt.guards.js';
 import { Roles } from '../common/roles.decorator.js';
 import { RolesGuard } from '../common/roles.guard.js';
 import { DonationsService } from './donations.service.js';
+import { AvailableDonationQueryDto } from './dtos/available-donation-query.dto.js';
 import { CreateDonationDto } from './dtos/create-donation.dto.js';
 import { DonationQueryDto } from './dtos/donation-query.dto.js';
 import { UpdateDonationDto } from './dtos/update-donation.dto.js';
@@ -78,6 +79,39 @@ export class DonationsController {
     @Query() query: DonationQueryDto,
   ) {
     return this.donationsService.getDonations(request.user.userId, query);
+  }
+
+  @Get('available')
+  @Roles(UserRole.NGO)
+  @ApiOperation({ summary: 'Find donations eligible for reservation.' })
+  @ApiOkResponse({ description: 'Available donations were returned.' })
+  @ApiBadRequestResponse({
+    description: 'A filter or pagination value is invalid.',
+  })
+  @ApiForbiddenResponse({ description: 'NGO verification is required.' })
+  getAvailableDonations(
+    @Req() request: AuthenticatedRequest,
+    @Query() query: AvailableDonationQueryDto,
+  ) {
+    return this.donationsService.getAvailableDonations(
+      request.user.userId,
+      query,
+    );
+  }
+
+  @Get('available/:id')
+  @Roles(UserRole.NGO)
+  @ApiOperation({ summary: 'Get one donation eligible for reservation.' })
+  @ApiParam({ name: 'id', description: 'Donation UUID.' })
+  @ApiOkResponse({ description: 'The available donation was returned.' })
+  @ApiBadRequestResponse({ description: 'The donation ID is invalid.' })
+  @ApiForbiddenResponse({ description: 'NGO verification is required.' })
+  @ApiNotFoundResponse({ description: 'The available donation was not found.' })
+  getAvailableDonation(
+    @Req() request: AuthenticatedRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.donationsService.getAvailableDonation(request.user.userId, id);
   }
 
   @Get(':id')

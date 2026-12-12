@@ -11,6 +11,8 @@ import { Reservation } from '../reservations/entities/reservation.entity.js';
 import { Donation } from '../donations/entities/donation.entity.js';
 import { NgoVolunteer } from '../ngo-volunteers/entities/ngo-volunteer.entity.js';
 import { VolunteerProfile } from '../volunteer-profile/entities/volunteer-profile.entity.js';
+import { User } from '../users/entities/user.entity.js';
+import { DonationStatus } from '../donations/donation-status.enum.js';
 import { AvailabilityStatus } from '../common/availability-status.enum.js';
 import { AssignmentStatus } from '../common/assignment-status.enum.js';
 import { ReservationStatus } from '../common/reservation-status.enum.js';
@@ -30,31 +32,31 @@ export class AssignmentsService {
   constructor(
     @InjectRepository(CollectionAssignment)
     private readonly assignmentRepository: Repository<CollectionAssignment>,
-    @InjectRepository(Reservation)
-    private readonly reservationRepository: Repository<Reservation>,
     private readonly ngoVolunteersService: NgoVolunteersService,
     private readonly dataSource: DataSource,
   ) {}
 
   async offer(ngoId: string, reservationId: string, dto: OfferAssignmentDto) {
-    await this.ngoVolunteersService.checkNgoIsVerified(ngoId);
-
-    const reservation = await this.reservationRepository.findOne({
-      where: { id: reservationId },
-    });
-    if (!reservation) {
-      throw new NotFoundException('Reservation not found');
-    }
-    if (reservation.ngoId !== ngoId) {
-      throw new ForbiddenException('This reservation is not from your NGO');
-    }
-
     const queryRunner = this.dataSource.createQueryRunner();
     let assignmentId = '';
 
     try {
       await queryRunner.connect();
       await queryRunner.startTransaction();
+      await this.ngoVolunteersService.checkNgoIsVerified(
+        ngoId,
+        queryRunner.manager,
+      );
+
+      const reservation = await queryRunner.manager.findOne(Reservation, {
+        where: { id: reservationId },
+      });
+      if (!reservation) {
+        throw new NotFoundException('Reservation not found');
+      }
+      if (reservation.ngoId !== ngoId) {
+        throw new ForbiddenException('This reservation is not from your NGO');
+      }
 
       const donation = await queryRunner.manager.findOne(Donation, {
         where: { id: reservation.donationId },
@@ -99,11 +101,17 @@ export class AssignmentsService {
           'This volunteer is not an active member of your NGO',
         );
       }
+      const activeVolunteer = await queryRunner.manager.findOne(User, {
+        where: { userId: membership.volunteerId, role: UserRole.VOLUNTEER },
+        select: { userId: true },
+        lock: { mode: 'pessimistic_read' },
+      });
       const volunteerProfile = await queryRunner.manager.findOne(
         VolunteerProfile,
         { where: { userId: membership.volunteerId } },
       );
       if (
+        !activeVolunteer ||
         !volunteerProfile ||
         volunteerProfile.availability !== AvailabilityStatus.AVAILABLE
       ) {
@@ -348,13 +356,19 @@ export class AssignmentsService {
       }
 
       const now = await getDatabaseTime(queryRunner);
+      if (now < donation.availableFrom) {
+        throw new ConflictException('The pickup window has not opened yet');
+      }
       if (now >= donation.pickupDeadline) {
         throw new ConflictException('The pickup deadline has passed');
       }
 
-      // ReservationStatus records the pickup step; no extra reservation columns are needed.
       await queryRunner.manager.update(Reservation, reservation.id, {
         status: ReservationStatus.PICKED_UP,
+        pickedUpAt: now,
+      });
+      await queryRunner.manager.update(Donation, donation.id, {
+        status: DonationStatus.PICKED_UP,
       });
       await queryRunner.commitTransaction();
     } catch (error) {
@@ -477,6 +491,7 @@ export class AssignmentsService {
       status: assignment.status,
       reservationId: assignment.reservationId,
       reservationStatus: assignment.reservation?.status,
+      pickedUpAt: assignment.reservation?.pickedUpAt,
       donationTitle: assignment.reservation?.donation?.title,
       quantity: assignment.reservation?.donation?.quantity,
       unit: assignment.reservation?.donation?.unit,

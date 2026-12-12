@@ -1,7 +1,7 @@
-import { QueryFailedError, QueryRunner } from 'typeorm';
+import { QueryFailedError, type QueryRunner } from 'typeorm';
 
-export async function getDatabaseTime(queryRunner: QueryRunner) {
-  const rows: { now: Date }[] = await queryRunner.query(
+export async function getDatabaseTime(executor: Pick<QueryRunner, 'query'>) {
+  const rows: { now: Date }[] = await executor.query(
     'SELECT clock_timestamp() AS now',
   );
   return new Date(rows[0].now);

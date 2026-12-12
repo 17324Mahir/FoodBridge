@@ -20,6 +20,9 @@ import { DonationUnit } from '../donation-unit.enum.js';
   'donorOrganizationId',
   'createdAt',
 ])
+@Index('idx_donations_open_pickup_deadline', ['pickupDeadline', 'id'], {
+  where: "deleted_at IS NULL AND status IN ('AVAILABLE', 'RESERVED')",
+})
 @Check('ck_donations_quantity_positive', 'quantity > 0')
 @Check(
   'ck_donations_collection_dates',

@@ -209,11 +209,16 @@ export async function seedSwaggerDemo(dataSource: DataSource) {
       title: string,
       status = ReservationStatus.RESERVED,
     ) {
-      const item = await donation(title, DonationStatus.RESERVED);
+      const pickedUp = status === ReservationStatus.PICKED_UP;
+      const item = await donation(
+        title,
+        pickedUp ? DonationStatus.PICKED_UP : DonationStatus.RESERVED,
+      );
       return manager.save(Reservation, {
         donationId: item.id,
         ngoId: ngo.userId,
         reservedAt: now,
+        pickedUpAt: pickedUp ? now : null,
         status,
       });
     }
@@ -238,7 +243,7 @@ export async function seedSwaggerDemo(dataSource: DataSource) {
       recipientName: 'Dhanmondi Community Center',
     };
 
-    async function reportedDelivery(title: string) {
+    async function reportedDelivery(title: string, disputeReason?: string) {
       const assigned = await assignment(title, ReservationStatus.PICKED_UP);
       return manager.save(DeliveryRecord, {
         ...deliveryBody,
@@ -246,7 +251,8 @@ export async function seedSwaggerDemo(dataSource: DataSource) {
         assignmentId: assigned.id,
         reportedById: volunteer.userId,
         reportedAt: now,
-        status: DeliveryStatus.REPORTED,
+        status: disputeReason ? DeliveryStatus.DISPUTED : DeliveryStatus.REPORTED,
+        disputeReason,
       });
     }
 
@@ -260,6 +266,10 @@ export async function seedSwaggerDemo(dataSource: DataSource) {
     );
     const toWithdraw = await donation(
       'Rice boxes to withdraw',
+      DonationStatus.AVAILABLE,
+    );
+    const toDiscover = await donation(
+      'Rice boxes available for collection',
       DonationStatus.AVAILABLE,
     );
     const toReserve = await donation(
@@ -290,6 +300,10 @@ export async function seedSwaggerDemo(dataSource: DataSource) {
     const toConfirm = await reportedDelivery('Delivery awaiting confirmation');
     const toDispute = await reportedDelivery(
       'Delivery with a quantity mismatch',
+    );
+    const toResolve = await reportedDelivery(
+      'Disputed delivery waiting for admin review',
+      'The recipient did not receive this donation.',
     );
 
     return {
@@ -336,6 +350,7 @@ export async function seedSwaggerDemo(dataSource: DataSource) {
       draft,
       archiveDraft,
       toWithdraw,
+      toDiscover,
       toReserve,
       toAssign,
       toCancel,
@@ -350,6 +365,7 @@ export async function seedSwaggerDemo(dataSource: DataSource) {
       toReport,
       toConfirm,
       toDispute,
+      toResolve,
       deliveryBody,
     };
   });

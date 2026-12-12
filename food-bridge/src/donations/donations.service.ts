@@ -7,8 +7,11 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
+  ILike,
   In,
+  Raw,
   type EntityManager,
+  type FindOptionsSelect,
   type FindOptionsWhere,
   type Repository,
 } from 'typeorm';
@@ -16,6 +19,7 @@ import { ReservationStatus } from '../common/reservation-status.enum.js';
 import { UserRole } from '../common/user-role.enum.js';
 import { DonorProfile } from '../donor-profile/entities/donor-profile.entity.js';
 import { FoodCategory } from '../food-categories/entities/food-category.entity.js';
+import { NgoVolunteersService } from '../ngo-volunteers/ngo-volunteers.service.js';
 import {
   OrganizationKind,
   OrganizationStatus,
@@ -23,16 +27,32 @@ import {
 import { Reservation } from '../reservations/entities/reservation.entity.js';
 import { DonationStatus } from './donation-status.enum.js';
 import { DonationUnit } from './donation-unit.enum.js';
+import type { AvailableDonationQueryDto } from './dtos/available-donation-query.dto.js';
 import type { CreateDonationDto } from './dtos/create-donation.dto.js';
 import type { DonationQueryDto } from './dtos/donation-query.dto.js';
 import type { UpdateDonationDto } from './dtos/update-donation.dto.js';
 import { Donation } from './entities/donation.entity.js';
+
+const availableDonationFields = {
+  id: true,
+  categoryId: true,
+  title: true,
+  quantity: true,
+  unit: true,
+  pickupAddress: true,
+  area: true,
+  availableFrom: true,
+  pickupDeadline: true,
+  declaredUseByAt: true,
+  status: true,
+} satisfies FindOptionsSelect<Donation>;
 
 @Injectable()
 export class DonationsService {
   constructor(
     @InjectRepository(Donation)
     private readonly donationRepository: Repository<Donation>,
+    private readonly ngoVolunteersService: NgoVolunteersService,
   ) {}
 
   async createDraft(userId: string, dto: CreateDonationDto): Promise<Donation> {
@@ -65,10 +85,7 @@ export class DonationsService {
 
   async getDonations(userId: string, query: DonationQueryDto) {
     const { page, limit, categoryId, status } = query;
-    const skip = (page - 1) * limit;
-    if (!Number.isSafeInteger(skip)) {
-      throw new BadRequestException('Page is too large.');
-    }
+    const skip = this.getPaginationOffset(page, limit);
 
     const donorOrganizationId = await this.getApprovedOrganizationId(
       this.donationRepository.manager,
@@ -89,6 +106,42 @@ export class DonationsService {
       take: limit,
     });
     return { data, page, limit, total };
+  }
+
+  async getAvailableDonations(
+    userId: string,
+    query: AvailableDonationQueryDto,
+  ) {
+    await this.ngoVolunteersService.checkNgoIsVerified(userId);
+    const { page, limit, categoryId, area } = query;
+    const where = this.availableDonationWhere();
+    if (categoryId !== undefined) {
+      where.categoryId = categoryId;
+    }
+    if (area !== undefined) {
+      const escapedArea = area.replace(/[\\%_]/g, '\\$&');
+      where.area = ILike('%' + escapedArea + '%');
+    }
+    const [data, total] = await this.donationRepository.findAndCount({
+      select: availableDonationFields,
+      where,
+      order: { pickupDeadline: 'ASC', id: 'ASC' },
+      skip: this.getPaginationOffset(page, limit),
+      take: limit,
+    });
+    return { data, page, limit, total };
+  }
+
+  async getAvailableDonation(userId: string, id: string) {
+    await this.ngoVolunteersService.checkNgoIsVerified(userId);
+    const donation = await this.donationRepository.findOne({
+      select: availableDonationFields,
+      where: { ...this.availableDonationWhere(), id },
+    });
+    if (!donation) {
+      throw new NotFoundException('Available donation not found.');
+    }
+    return donation;
   }
 
   async getDonation(userId: string, id: string): Promise<Donation> {
@@ -174,6 +227,22 @@ export class DonationsService {
 
       await manager.softRemove(donation);
     });
+  }
+
+  private availableDonationWhere(): FindOptionsWhere<Donation> {
+    return {
+      status: DonationStatus.AVAILABLE,
+      pickupDeadline: Raw((column) => column + ' > CURRENT_TIMESTAMP'),
+      category: { isActive: true },
+    };
+  }
+
+  private getPaginationOffset(page: number, limit: number): number {
+    const offset = (page - 1) * limit;
+    if (!Number.isSafeInteger(page) || !Number.isSafeInteger(offset)) {
+      throw new BadRequestException('Page is too large.');
+    }
+    return offset;
   }
 
   private async getOwnDonation(

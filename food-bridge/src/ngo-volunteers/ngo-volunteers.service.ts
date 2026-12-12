@@ -1,11 +1,12 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, In, Repository } from 'typeorm';
+import { DataSource, EntityManager, In, Repository } from 'typeorm';
 import { NgoVolunteer } from './entities/ngo-volunteer.entity.js';
 import { CollectionAssignment } from '../assignments/entities/collection-assignment.entity.js';
 import { AssignmentStatus } from '../common/assignment-status.enum.js';
@@ -13,6 +14,7 @@ import { NgoProfile } from '../ngo-profile/entities/ngo-profile.entity.js';
 import { VolunteerProfile } from '../volunteer-profile/entities/volunteer-profile.entity.js';
 import { MembershipStatus } from '../common/membership-status.enum.js';
 import { UserRole } from '../common/user-role.enum.js';
+import { User } from '../users/entities/user.entity.js';
 import type { AuthUser } from '../common/current-user.decorator.js';
 import { InviteVolunteerDto } from './dto/invite-volunteer.dto.js';
 import { QueryNgoVolunteersDto } from './dto/query-ngo-volunteers.dto.js';
@@ -24,50 +26,60 @@ export class NgoVolunteersService {
     private readonly ngoVolunteerRepository: Repository<NgoVolunteer>,
     @InjectRepository(NgoProfile)
     private readonly ngoProfileRepository: Repository<NgoProfile>,
-    @InjectRepository(VolunteerProfile)
-    private readonly volunteerProfileRepository: Repository<VolunteerProfile>,
     private readonly dataSource: DataSource,
   ) {}
 
   async invite(ngoId: string, dto: InviteVolunteerDto) {
-    await this.checkNgoIsVerified(ngoId);
+    return this.dataSource.transaction(async (manager) => {
+      const ngo = await this.lockNgoProfile(
+        manager,
+        ngoId,
+        'pessimistic_write',
+      );
+      this.assertVerifiedNgo(ngo);
 
-    const volunteer = await this.volunteerProfileRepository.findOne({
-      where: { userId: dto.volunteerId },
-    });
-    if (!volunteer) {
-      throw new NotFoundException('Volunteer not found');
-    }
+      let membership = await manager.findOne(NgoVolunteer, {
+        where: { ngoId, volunteerId: dto.volunteerId },
+        lock: { mode: 'pessimistic_write' },
+      });
 
-    let membership = await this.ngoVolunteerRepository.findOne({
-      where: { ngoId: ngoId, volunteerId: dto.volunteerId },
-    });
+      await this.lockActiveUser(
+        manager,
+        dto.volunteerId,
+        UserRole.VOLUNTEER,
+        'Volunteer not found',
+      );
+      if (
+        !(await manager.existsBy(VolunteerProfile, { userId: dto.volunteerId }))
+      ) {
+        throw new NotFoundException('Volunteer not found');
+      }
 
-    if (membership && membership.status === MembershipStatus.INVITED) {
-      throw new ConflictException('This volunteer is already invited');
-    }
-    if (membership && membership.status === MembershipStatus.ACTIVE) {
-      throw new ConflictException('This volunteer is already in your NGO');
-    }
+      if (membership?.status === MembershipStatus.INVITED) {
+        throw new ConflictException('This volunteer is already invited');
+      }
+      if (membership?.status === MembershipStatus.ACTIVE) {
+        throw new ConflictException('This volunteer is already in your NGO');
+      }
 
-    if (!membership) {
-      membership = this.ngoVolunteerRepository.create({
-        ngoId: ngoId,
+      membership ??= manager.create(NgoVolunteer, {
+        ngoId,
         volunteerId: dto.volunteerId,
       });
-    }
-
-    membership.status = MembershipStatus.INVITED;
-    membership.invitedAt = new Date();
-    membership.acceptedAt = null;
-    membership.removedAt = null;
-    await this.ngoVolunteerRepository.save(membership);
-
-    const savedMembership = await this.getMembership(membership.id);
-    return this.toResponse(savedMembership);
+      membership.status = MembershipStatus.INVITED;
+      membership.invitedAt = new Date();
+      membership.acceptedAt = null;
+      membership.removedAt = null;
+      await manager.save(membership);
+      return this.toResponse(await this.getMembership(membership.id, manager));
+    });
   }
 
   async findAll(user: AuthUser, query: QueryNgoVolunteersDto) {
+    const skip = (query.page - 1) * query.limit;
+    if (!Number.isSafeInteger(skip)) {
+      throw new BadRequestException('Page is too large.');
+    }
     const where: {
       ngoId?: string;
       volunteerId?: string;
@@ -89,7 +101,7 @@ export class NgoVolunteersService {
         where: where,
         relations: { ngo: { user: true }, volunteer: { user: true } },
         order: { invitedAt: 'DESC', id: 'ASC' },
-        skip: (query.page - 1) * query.limit,
+        skip,
         take: query.limit,
       },
     );
@@ -113,101 +125,100 @@ export class NgoVolunteersService {
     return this.toResponse(membership);
   }
 
-  async accept(volunteerId: string, id: string) {
-    const membership = await this.getMembership(id);
-
-    if (membership.volunteerId !== volunteerId) {
-      throw new ForbiddenException('This invitation is not for you');
-    }
-    if (membership.status !== MembershipStatus.INVITED) {
-      throw new ConflictException('Only an open invitation can be accepted');
-    }
-
-    membership.status = MembershipStatus.ACTIVE;
-    membership.acceptedAt = new Date();
-    await this.ngoVolunteerRepository.save(membership);
-
-    return this.toResponse(membership);
+  accept(volunteerId: string, id: string) {
+    return this.decideInvitation(volunteerId, id, MembershipStatus.ACTIVE);
   }
 
-  async decline(volunteerId: string, id: string) {
-    const membership = await this.getMembership(id);
+  decline(volunteerId: string, id: string) {
+    return this.decideInvitation(volunteerId, id, MembershipStatus.DECLINED);
+  }
 
-    if (membership.volunteerId !== volunteerId) {
-      throw new ForbiddenException('This invitation is not for you');
-    }
-    if (membership.status !== MembershipStatus.INVITED) {
-      throw new ConflictException('Only an open invitation can be declined');
-    }
-
-    membership.status = MembershipStatus.DECLINED;
-    await this.ngoVolunteerRepository.save(membership);
-
-    return this.toResponse(membership);
+  private async decideInvitation(
+    volunteerId: string,
+    id: string,
+    status: MembershipStatus.ACTIVE | MembershipStatus.DECLINED,
+  ) {
+    return this.dataSource.transaction(async (manager) => {
+      const membership = await this.getLockedMembership(manager, id);
+      if (membership.volunteerId !== volunteerId) {
+        throw new ForbiddenException('This invitation is not for you');
+      }
+      if (membership.status !== MembershipStatus.INVITED) {
+        throw new ConflictException(
+          'Only an open invitation can be accepted or declined',
+        );
+      }
+      if (status === MembershipStatus.ACTIVE) {
+        const ngoActive = await manager.existsBy(User, {
+          userId: membership.ngoId,
+          role: UserRole.NGO,
+        });
+        if (!ngoActive) {
+          throw new ConflictException('This NGO account is unavailable');
+        }
+        membership.acceptedAt = new Date();
+      }
+      membership.status = status;
+      await manager.save(membership);
+      return this.toResponse(await this.getMembership(id, manager));
+    });
   }
 
   async remove(user: AuthUser, id: string) {
-    const membership = await this.getMembership(id);
-    this.checkUserCanAccess(user, membership);
-
-    const queryRunner = this.dataSource.createQueryRunner();
-
-    try {
-      await queryRunner.connect();
-      await queryRunner.startTransaction();
-
-      const lockedMembership = await queryRunner.manager.findOne(NgoVolunteer, {
-        where: { id: id },
-        lock: { mode: 'pessimistic_write' },
-      });
-      if (!lockedMembership) {
-        throw new NotFoundException('Membership not found');
-      }
+    return this.dataSource.transaction(async (manager) => {
+      const membership = await this.getLockedMembership(manager, id);
+      this.checkUserCanAccess(user, membership);
       if (
-        lockedMembership.status !== MembershipStatus.INVITED &&
-        lockedMembership.status !== MembershipStatus.ACTIVE
+        membership.status !== MembershipStatus.INVITED &&
+        membership.status !== MembershipStatus.ACTIVE
       ) {
         throw new ConflictException('This membership is already closed');
       }
 
-      const liveAssignment = await queryRunner.manager.findOne(
-        CollectionAssignment,
-        {
-          where: {
-            membershipId: id,
-            status: In([AssignmentStatus.OFFERED, AssignmentStatus.ACCEPTED]),
-          },
-        },
-      );
+      const liveAssignment = await manager.existsBy(CollectionAssignment, {
+        membershipId: id,
+        status: In([AssignmentStatus.OFFERED, AssignmentStatus.ACCEPTED]),
+      });
       if (liveAssignment) {
         throw new ConflictException(
           'This volunteer has a live collection task and cannot be removed now',
         );
       }
 
-      await queryRunner.manager.update(NgoVolunteer, id, {
-        status: MembershipStatus.REMOVED,
-        removedAt: new Date(),
-      });
-
-      await queryRunner.commitTransaction();
-    } catch (error) {
-      if (queryRunner.isTransactionActive) {
-        await queryRunner.rollbackTransaction();
-      }
-      throw error;
-    } finally {
-      await queryRunner.release();
-    }
-
-    const removedMembership = await this.getMembership(id);
-    return this.toResponse(removedMembership);
+      membership.status = MembershipStatus.REMOVED;
+      membership.removedAt = new Date();
+      await manager.save(membership);
+      return this.toResponse(await this.getMembership(id, manager));
+    });
   }
 
-  async checkNgoIsVerified(ngoId: string) {
-    const ngo = await this.ngoProfileRepository.findOne({
+  async checkNgoIsVerified(ngoId: string, manager?: EntityManager) {
+    const ngo = manager
+      ? await this.lockNgoProfile(manager, ngoId, 'pessimistic_read')
+      : await this.ngoProfileRepository.findOne({
+          where: { userId: ngoId, user: { role: UserRole.NGO } },
+        });
+    this.assertVerifiedNgo(ngo);
+  }
+
+  private async lockNgoProfile(
+    manager: EntityManager,
+    ngoId: string,
+    mode: 'pessimistic_read' | 'pessimistic_write',
+  ) {
+    await this.lockActiveUser(
+      manager,
+      ngoId,
+      UserRole.NGO,
+      'NGO profile not found',
+    );
+    return manager.findOne(NgoProfile, {
       where: { userId: ngoId },
+      lock: { mode },
     });
+  }
+
+  private assertVerifiedNgo(ngo: NgoProfile | null) {
     if (!ngo) {
       throw new NotFoundException('NGO profile not found');
     }
@@ -216,9 +227,39 @@ export class NgoVolunteersService {
     }
   }
 
-  private async getMembership(id: string) {
-    const membership = await this.ngoVolunteerRepository.findOne({
-      where: { id: id },
+  private async lockActiveUser(
+    manager: EntityManager,
+    userId: string,
+    role: UserRole,
+    message: string,
+  ) {
+    const user = await manager.findOne(User, {
+      select: { userId: true },
+      where: { userId, role },
+      lock: { mode: 'pessimistic_read' },
+    });
+    if (!user) {
+      throw new NotFoundException(message);
+    }
+  }
+
+  private async getLockedMembership(manager: EntityManager, id: string) {
+    const membership = await manager.findOne(NgoVolunteer, {
+      where: { id },
+      lock: { mode: 'pessimistic_write' },
+    });
+    if (!membership) {
+      throw new NotFoundException('Membership not found');
+    }
+    return membership;
+  }
+
+  private async getMembership(
+    id: string,
+    manager = this.ngoVolunteerRepository.manager,
+  ) {
+    const membership = await manager.findOne(NgoVolunteer, {
+      where: { id },
       relations: { ngo: { user: true }, volunteer: { user: true } },
     });
     if (!membership) {

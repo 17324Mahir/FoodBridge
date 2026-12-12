@@ -9,6 +9,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { DataSource } from 'typeorm';
 import { AuthService } from '../auth/auth.service.js';
 import { AvailabilityStatus } from '../common/availability-status.enum.js';
+import { DeliveryReviewDecision } from '../delivery-records/dto/resolve-delivery.dto.js';
 import { seedSwaggerDemo } from './swagger-demo-data.js';
 import { makeSwaggerRecordingOptions } from './swagger-recording.js';
 
@@ -143,6 +144,15 @@ function examples(data: DemoData): DemoPaths {
       },
       post: { account: 'donor', body: data.donationBody },
     },
+    '/donations/available': {
+      get: {
+        account: 'ngo',
+        params: { ...pagination, categoryId: data.category.id },
+      },
+    },
+    '/donations/available/{id}': {
+      get: { account: 'ngo', params: { id: data.toDiscover.id } },
+    },
     '/donations/{id}': {
       get: { account: 'donor', params: { id: data.draft.id } },
       patch: {
@@ -225,6 +235,15 @@ function examples(data: DemoData): DemoPaths {
       post: { account: 'volunteer', params: { id: data.toPickUp.id } },
     },
 
+    '/delivery-records': {
+      get: {
+        account: 'admin',
+        params: { ...pagination, needsReview: 'true' },
+      },
+    },
+    '/delivery-records/{id}': {
+      get: { account: 'ngo', params: { id: data.toConfirm.id } },
+    },
     '/delivery-records/assignments/{assignmentId}/report': {
       post: {
         account: 'volunteer',
@@ -240,6 +259,16 @@ function examples(data: DemoData): DemoPaths {
         account: 'ngo',
         params: { id: data.toDispute.id },
         body: { reason: 'The recipient reported a quantity mismatch.' },
+      },
+    },
+    '/delivery-records/{id}/resolve': {
+      post: {
+        account: 'admin',
+        params: { id: data.toResolve.id },
+        body: {
+          decision: DeliveryReviewDecision.REJECT,
+          reason: 'The NGO and volunteer verified that the donation was undelivered.',
+        },
       },
     },
     '/reports/ngo': { get: { account: 'ngo' } },
